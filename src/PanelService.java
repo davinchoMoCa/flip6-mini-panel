@@ -202,6 +202,10 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
 
   SharedPreferences.OnSharedPreferenceChangeListener listener =
       (prefs, key) -> {
+        if ("rescue".equals(key)) {
+          if (prefs.getBoolean("rescue", true)) startWatcher();
+          else stopWatcher();
+        }
         if ("enabled".equals(key)) {
           if (prefs.getBoolean("enabled", false)) attach();
           else remove();
@@ -209,6 +213,52 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
       };
 
   static PanelService instance;
+
+  // ---- Unblock: when Samsung asks to open the phone, open that same screen on the cover. ----
+  volatile java.lang.Process watcher;
+
+  boolean rescueOn() {
+    return getSharedPreferences("panel", 0).getBoolean("rescue", true);
+  }
+
+  void startWatcher() {
+    if (destroyed || !rescueOn() || (watcher != null && watcher.isAlive())) return;
+    Thread t =
+        new Thread(
+            () -> {
+              try {
+                java.lang.Process p =
+                    RootClient.watch(
+                        this,
+                        event -> {
+                          if (!"opened".equals(event.optString("event"))) return;
+                          String label = appLabel(event.optString("package"));
+                          boolean ok = event.optBoolean("ok", true);
+                          main.post(
+                              () ->
+                                  chip(
+                                      ok
+                                          ? label + ": Samsung pedía abrir el teléfono, la abrí aquí"
+                                          : "No pude abrir " + label + " en esta pantalla"));
+                        });
+                watcher = p;
+                p.waitFor();
+              } catch (Exception ignored) {
+              }
+              watcher = null;
+              // Restart unless the service stopped or the user turned it off.
+              main.postDelayed(this::startWatcher, 15000);
+            },
+            "UnblockStarter");
+    t.setDaemon(true);
+    t.start();
+  }
+
+  void stopWatcher() {
+    java.lang.Process p = watcher;
+    watcher = null;
+    if (p != null) p.destroy();
+  }
 
   /** Entry point for the Atajos carousel card. */
   void openScreen(String key) {
@@ -244,6 +294,7 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
     getSharedPreferences("panel", 0).registerOnSharedPreferenceChangeListener(listener);
     if (getSharedPreferences("panel", 0).getBoolean("enabled", false)) attach();
     Media.get(this).listen(mediaChanged);
+    startWatcher();
   }
 
   // Refreshes whichever music views the open panel registered; also drives screen-on.
@@ -1004,10 +1055,7 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
         tile(R.drawable.ic_close, "Cerrar apps", this::closeApps));
     tileRow(page,
         tile(R.drawable.ic_tune, "Brillo y USB", this::controls),
-        tile(R.drawable.ic_apps, "Buscar app", () -> {
-          bubble();
-          run("launch local.flip6.minipanel", r -> {}, e -> error(e));
-        }));
+        tile(R.drawable.ic_keyboard, "Escribir", this::typeScreen));
     tileRow(page,
         tile(R.drawable.ic_back, "Atrás", () -> navigate("back")),
         tile(R.drawable.ic_home, "Inicio", () -> navigate("home")));
@@ -1075,6 +1123,76 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
     return b;
   }
 
+  // For apps whose field never brings up the keyboard on the cover: type here, send there.
+  void typeScreen() {
+    catalogMode = true;
+    expanded = true;
+    LinearLayout box = layout("Escribir en la app abierta");
+    com.google.android.material.textfield.TextInputLayout field =
+        new com.google.android.material.textfield.TextInputLayout(
+            cover, null, com.google.android.material.R.attr.textInputOutlinedStyle);
+    field.setHint("Texto");
+    field.setEndIconMode(
+        com.google.android.material.textfield.TextInputLayout.END_ICON_PASSWORD_TOGGLE);
+    com.google.android.material.textfield.TextInputEditText input =
+        new com.google.android.material.textfield.TextInputEditText(field.getContext());
+    input.setSingleLine(true);
+    input.setInputType(
+        android.text.InputType.TYPE_CLASS_TEXT
+            | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+    field.addView(input, new LinearLayout.LayoutParams(-1, -2));
+    box.addView(field, new LinearLayout.LayoutParams(-1, -2));
+    LinearLayout actions = new LinearLayout(cover);
+    LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(-1, -2);
+    actionsLp.topMargin = dp(8);
+    box.addView(actions, actionsLp);
+    Runnable[] send = new Runnable[2];
+    for (int i = 0; i < 2; i++) {
+      final boolean enter = i == 1;
+      send[i] =
+          () -> {
+            String text = String.valueOf(input.getText());
+            if (text.isEmpty()) return;
+            ((android.view.inputmethod.InputMethodManager)
+                    cover.getSystemService(INPUT_METHOD_SERVICE))
+                .hideSoftInputFromWindow(input.getWindowToken(), 0);
+            bubble();
+            String encoded =
+                android.util.Base64.encodeToString(
+                    text.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP);
+            // Let focus return to the app before typing into it.
+            main.postDelayed(
+                () -> run("type " + encoded + (enter ? " enter" : ""), r -> {}, e -> error(e)),
+                450);
+          };
+    }
+    MaterialUi.tone(chipButton(actions, "Cancelar", this::bubble), 0);
+    chipButton(actions, "Pegar", send[0]);
+    MaterialUi.tone(chipButton(actions, "Pegar + Enter", send[1]), 2);
+    input.setOnEditorActionListener(
+        (v, id, e) -> {
+          send[0].run();
+          return true;
+        });
+    show(box, panelWidth(), -2);
+    WindowManager.LayoutParams p = (WindowManager.LayoutParams) window.getLayoutParams();
+    p.softInputMode =
+        WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE;
+    try {
+      wm.updateViewLayout(window, p);
+    } catch (Exception ignored) {
+    }
+    input.requestFocus();
+    input.postDelayed(
+        () ->
+            ((android.view.inputmethod.InputMethodManager)
+                    cover.getSystemService(INPUT_METHOD_SERVICE))
+                .showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT),
+        250);
+  }
+
   void controls() {
     catalogMode = false;
     expanded = true;
@@ -1111,7 +1229,7 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
     rescueLp.topMargin = dp(2);
     box.addView(rescueRow, rescueLp);
     TextView rescueText =
-        MaterialUi.text(cover, "Traer aquí lo que se abra en la interna", false);
+        MaterialUi.text(cover, "Abrir aquí lo que pida abrir el teléfono", false);
     rescueText.setTag("keep");
     rescueText.setTextSize(13);
     rescueText.setTextColor(MaterialUi.color(cover, MaterialUi.ON_SURFACE));
@@ -1422,6 +1540,7 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
   public void onDestroy() {
     if (instance == this) instance = null;
     destroyed = true;
+    stopWatcher();
     main.removeCallbacks(playbackWatch);
     playbackExecutor.shutdownNow();
     getSharedPreferences("panel", 0).unregisterOnSharedPreferenceChangeListener(listener);

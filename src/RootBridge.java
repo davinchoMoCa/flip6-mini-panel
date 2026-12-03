@@ -53,7 +53,113 @@ public class RootBridge {
       throw new Exception("Cierra el telefono para usar el panel exterior");
   }
 
+  static final String BLOCKED = "Launching from CoverLauncher is blocked, ask to open phone. Package=";
+  static final java.util.regex.Pattern COMPONENT =
+      java.util.regex.Pattern.compile("[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+");
+
+  static String token(String intent, String key) {
+    java.util.regex.Matcher m =
+        java.util.regex.Pattern.compile("(?:^|\\s)" + key + "=(\\S+)").matcher(intent);
+    return m.find() ? m.group(1) : null;
+  }
+
+  /**
+   * Long-running: follows ActivityTaskManager's log. When Samsung blocks a cover launch and asks
+   * to open the phone, the same intent (action, categories, data, component) is started on the
+   * cover instead. Extras are not in the log, so a target that depends only on extras opens at
+   * the app's own screen. Prints one JSON line per handled launch; exits when the app stops
+   * reading.
+   */
+  static void watch() throws Exception {
+    Process log =
+        new ProcessBuilder(
+                "/system/bin/logcat", "-b", "main,system", "-T", "1", "-v", "brief",
+                "ActivityTaskManager:D", "*:S")
+            .redirectErrorStream(true)
+            .start();
+    Thread ping =
+        new Thread(
+            () -> {
+              while (true) {
+                try {
+                  Thread.sleep(30000);
+                } catch (InterruptedException e) {
+                  return;
+                }
+                System.out.println("{\"event\":\"ping\"}");
+                if (System.out.checkError()) {
+                  log.destroy();
+                  System.exit(0);
+                }
+              }
+            });
+    ping.setDaemon(true);
+    ping.start();
+    System.out.println("{\"event\":\"ready\"}");
+    BufferedReader in = new BufferedReader(new InputStreamReader(log.getInputStream()));
+    String blocked = null;
+    long blockedAt = 0;
+    String line;
+    while ((line = in.readLine()) != null) {
+      int b = line.indexOf(BLOCKED);
+      if (b >= 0) {
+        blocked = line.substring(b + BLOCKED.length()).trim();
+        blockedAt = android.os.SystemClock.uptimeMillis();
+        continue;
+      }
+      if (blocked == null || !line.contains("START u0 {") || !line.contains("result code=102"))
+        continue;
+      if (android.os.SystemClock.uptimeMillis() - blockedAt > 3000) {
+        blocked = null;
+        continue;
+      }
+      String intent = line.substring(line.indexOf("START u0 {") + 10);
+      int end = intent.indexOf("} with ");
+      if (end > 0) intent = intent.substring(0, end);
+      String pkg = blocked;
+      blocked = null;
+      if (!pkg.matches("[A-Za-z0-9_]+(?:[.][A-Za-z0-9_]+)+")) continue;
+      String cmp = token(intent, "cmp");
+      ArrayList<String> am = new ArrayList<>();
+      Collections.addAll(am, "/system/bin/am", "start", "--user", "0", "--display", "1");
+      String act = token(intent, "act");
+      if (act != null && act.matches("[A-Za-z0-9_.]+")) Collections.addAll(am, "-a", act);
+      java.util.regex.Matcher cats =
+          java.util.regex.Pattern.compile("cat=\\[([^\\]]*)\\]").matcher(intent);
+      if (cats.find())
+        for (String c : cats.group(1).split(","))
+          if (c.trim().matches("[A-Za-z0-9_.]+")) Collections.addAll(am, "-c", c.trim());
+      String dat = token(intent, "dat");
+      if (dat != null && !dat.contains("...")) Collections.addAll(am, "-d", dat);
+      String typ = token(intent, "typ");
+      if (typ != null && typ.matches("[A-Za-z0-9_.+*/-]+")) Collections.addAll(am, "-t", typ);
+      Collections.addAll(am, "-f", "0x10200000");
+      if (cmp != null && COMPONENT.matcher(cmp).matches() && cmp.startsWith(pkg + "/"))
+        Collections.addAll(am, "-n", cmp);
+      else Collections.addAll(am, "-p", pkg);
+      JSONObject event = new JSONObject();
+      event.put("event", "opened");
+      event.put("package", pkg);
+      try {
+        String out = command(am.toArray(new String[0]));
+        event.put("ok", !out.contains("Error"));
+      } catch (Exception e) {
+        event.put("ok", false);
+      }
+      System.out.println(event);
+      if (System.out.checkError()) break;
+    }
+    log.destroy();
+  }
+
   public static void main(String[] args) {
+    if (args.length > 0 && args[0].equals("watch")) {
+      try {
+        watch();
+      } catch (Exception ignored) {
+      }
+      System.exit(0);
+    }
     JSONObject result = new JSONObject();
     try {
       iface = Class.forName("android.app.IActivityTaskManager");
@@ -195,6 +301,18 @@ public class RootBridge {
               java.util.regex.Pattern.compile("volume is (\\d+) in range \\[\\d+\\.\\.(\\d+)\\]")
                   .matcher(volume);
           if (match.find()) result.put("volume", match.group(1) + "/" + match.group(2));
+        } else if (action.equals("type")) {
+          // Text typed in Mini Panel's own box, sent to the app that has focus on the cover.
+          String text =
+              new String(
+                  android.util.Base64.decode(
+                      args[1], android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP),
+                  "UTF-8");
+          if (text.length() > 500) throw new Exception("Texto demasiado largo");
+          if (!text.isEmpty())
+            command("/system/bin/input", "-d", "1", "text", text.replace("%", "\\%").replace(" ", "%s"));
+          if (args.length > 2 && args[2].equals("enter"))
+            command("/system/bin/input", "-d", "1", "keyevent", "KEYCODE_ENTER");
         } else if (action.equals("back"))
           command("/system/bin/input", "-d", "1", "keyevent", "KEYCODE_BACK");
         else if (action.equals("home")) {
