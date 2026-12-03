@@ -17,6 +17,15 @@ On a rooted SM-F741B, Android 15 / One UI 7, with the phone closed:
 
 The public project enables the edge handle by default when the accessibility service is first enabled. This fixes fresh-install initialization: existing preferences are preserved. Build and Android lint are run before publication; An optional CI template is included; it is not enabled in the initial publication. Manual development checks above do not constitute automated tests or a guarantee on other firmware. Public packaging is not installed over the user's working device as part of publication.
 
+### December 2, 2026 — v0.6 on the same SM-F741B (closed, cover only)
+
+- Fresh install with a new signing key (the v0.5 key was not available), preferences restored, accessibility and media access re-enabled over adb.
+- Spotify playing: panel showed artwork, title, artist and "Sonando · Spotify"; pause → `PAUSED`, play → `PLAYING`, next changed track, all without root.
+- Rescue off: Clock started on display 0 stayed there. Rescue on: Clock and Calculator started on display 0 were moved to display 1 within ~2 s and the notice appeared.
+- Ajustes rápidos read brightness and USB (`mtp,adb`) through root; all rows fit on the 748×720 cover.
+- Open-apps list: icons, one row per package.
+- Not yet checked: the redesigned cover widget inside Samsung's carousel (it must be re-added after the reinstall), reboot persistence.
+
 ## Suggested regression checks
 
 ### September 14, 2026 additions

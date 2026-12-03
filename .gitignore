@@ -11,3 +11,4 @@
 *.log
 .env
 .env.*
+/shots/

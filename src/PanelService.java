@@ -35,6 +35,18 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
           main.postDelayed(this.playbackWatch, 10000);
           return;
         }
+        Media media = Media.get(this);
+        if (media.available()) {
+          // Pushed by Android: no root call needed.
+          applyPlaybackAwake(media.isPlaying() && media.pkg().equals("com.spotify.music"));
+          main.postDelayed(this.playbackWatch, 10000);
+          return;
+        }
+        Display coverDisplay = dm == null ? null : dm.getDisplay(1);
+        if (coverDisplay == null || coverDisplay.getState() == Display.STATE_OFF) {
+          main.postDelayed(this.playbackWatch, 10000);
+          return;
+        }
         playbackExecutor.execute(
             () -> {
               boolean playing = false;
@@ -77,7 +89,114 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
     return Math.round(n * cover.getResources().getDisplayMetrics().density);
   }
 
-  public void onAccessibilityEvent(android.view.accessibility.AccessibilityEvent e) {}
+  // ---- Automatic rescue: apps that open on the dark inner screen are moved to the cover. ----
+  final ExecutorService rescueExecutor = Executors.newSingleThreadExecutor();
+  long lastRescue;
+  final Runnable rescue =
+      () -> {
+        lastRescue = SystemClock.uptimeMillis();
+        rescueExecutor.execute(
+            () -> {
+              try {
+                JSONArray moved = RootClient.run(this, "rescue").optJSONArray("moved");
+                if (moved != null && moved.length() > 0) {
+                  String label = appLabel(moved.getString(0));
+                  main.post(() -> chip(label + " se abrió en la interna: la traje aquí"));
+                }
+              } catch (Exception ignored) {
+              }
+            });
+      };
+
+  static java.lang.reflect.Method eventDisplay;
+
+  static {
+    try {
+      eventDisplay = android.view.accessibility.AccessibilityEvent.class.getMethod("getDisplayId");
+    } catch (Exception ignored) {
+    }
+  }
+
+  public void onAccessibilityEvent(android.view.accessibility.AccessibilityEvent e) {
+    if (e.getEventType() != android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+      return;
+    CharSequence pkg = e.getPackageName();
+    if (pkg == null || pkg.toString().equals(getPackageName())) return;
+    if (!getSharedPreferences("panel", 0).getBoolean("rescue", true) || dm == null) return;
+    if (eventDisplay != null)
+      try {
+        if ((Integer) eventDisplay.invoke(e) != 0) return;
+      } catch (Exception ignored) {
+      }
+    Display inner = dm.getDisplay(0);
+    if (inner == null || inner.getState() != Display.STATE_OFF) return;
+    main.removeCallbacks(rescue);
+    long wait = Math.max(600, 1500 - (SystemClock.uptimeMillis() - lastRescue));
+    main.postDelayed(rescue, wait);
+  }
+
+  String appLabel(String pkg) {
+    try {
+      return getPackageManager()
+          .getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0))
+          .toString();
+    } catch (Exception e) {
+      return pkg;
+    }
+  }
+
+  // Small transient message at the bottom of the cover screen; it never takes touches.
+  View chipView;
+
+  void chip(String message) {
+    if (cover == null || wm == null) return;
+    if (chipView != null)
+      try {
+        wm.removeView(chipView);
+      } catch (Exception ignored) {
+      }
+    TextView t = MaterialUi.text(cover, message, false);
+    t.setTag("keep");
+    t.setTextColor(MaterialUi.color(cover, com.google.android.material.R.attr.colorOnPrimary));
+    t.setTextSize(13);
+    t.setMaxLines(2);
+    t.setGravity(Gravity.CENTER);
+    t.setPadding(dp(16), dp(10), dp(16), dp(10));
+    GradientDrawable bg = new GradientDrawable();
+    bg.setColor(MaterialUi.color(cover, androidx.appcompat.R.attr.colorPrimary));
+    bg.setCornerRadius(dp(20));
+    t.setBackground(bg);
+    WindowManager.LayoutParams p =
+        new WindowManager.LayoutParams(
+            cover.getResources().getDisplayMetrics().widthPixels - dp(48),
+            -2,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT);
+    p.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+    p.y = dp(56);
+    p.setTitle("Mini Panel aviso");
+    try {
+      wm.addView(t, p);
+      chipView = t;
+    } catch (Exception ignored) {
+      return;
+    }
+    t.setAlpha(0f);
+    t.animate().alpha(1f).setDuration(150).start();
+    final View shown = t;
+    main.postDelayed(
+        () -> {
+          if (chipView != shown) return;
+          try {
+            wm.removeView(shown);
+          } catch (Exception ignored) {
+          }
+          chipView = null;
+        },
+        3000);
+  }
 
   public void onInterrupt() {}
 
@@ -97,7 +216,18 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
     left = getSharedPreferences("panel", 0).getBoolean("left", true);
     getSharedPreferences("panel", 0).registerOnSharedPreferenceChangeListener(listener);
     if (getSharedPreferences("panel", 0).getBoolean("enabled", false)) attach();
+    Media.get(this).listen(mediaChanged);
   }
+
+  // Refreshes whichever music views the open panel registered; also drives screen-on.
+  Runnable nowPlayingView;
+  final Media.Listener mediaChanged =
+      () -> {
+        Media m = Media.get(this);
+        if (m.available())
+          applyPlaybackAwake(m.isPlaying() && m.pkg().equals("com.spotify.music"));
+        if (nowPlayingView != null) nowPlayingView.run();
+      };
 
   void attach() {
     if (!getSharedPreferences("panel", 0).getBoolean("enabled", false)) return;
@@ -125,6 +255,7 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
   }
 
   void show(View v, int width, int height) {
+    nowPlayingView = null;
     remove();
     View host = v;
     if (expanded) {
@@ -338,57 +469,223 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
     box.addView(b, lp);
   }
 
-  void navigation() {
-    catalogMode = false;
-    expanded = true;
-    LinearLayout box = layout("Navegación");
-    button(box, "Atrás", () -> navigate("back"));
-    button(box, "Inicio (reloj)", () -> navigate("home"));
-    button(box, "Todas las apps", () -> allApps());
-    button(box, "Apps abiertas", () -> tasks(false));
-    button(box, "Cerrar apps", () -> closeApps());
-    button(box, "Rescatar de la interna", () -> tasks(true));
-    button(box, "Volver a música", () -> menu());
-    show(box, dp(280), -2);
+  int panelWidth() {
+    return cover.getResources().getDisplayMetrics().widthPixels - dp(16);
+  }
+
+  // Square shortcut with an icon over a short label.
+  View tile(int icon, String label, Runnable action) {
+    LinearLayout t = new LinearLayout(cover);
+    t.setOrientation(LinearLayout.VERTICAL);
+    t.setGravity(Gravity.CENTER);
+    GradientDrawable bg = new GradientDrawable();
+    bg.setColor(
+        MaterialUi.color(cover, com.google.android.material.R.attr.colorSurfaceContainerHigh));
+    bg.setCornerRadius(dp(16));
+    android.graphics.drawable.RippleDrawable ripple =
+        new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x33FFFFFF), bg, null);
+    t.setBackground(ripple);
+    ImageView i = new ImageView(cover);
+    i.setImageResource(icon);
+    i.setColorFilter(MaterialUi.color(cover, MaterialUi.ON_SURFACE));
+    t.addView(i, new LinearLayout.LayoutParams(dp(22), dp(22)));
+    TextView l = MaterialUi.text(cover, label, false);
+    l.setTag("keep");
+    l.setTextSize(12);
+    l.setTextColor(MaterialUi.color(cover, MaterialUi.ON_SURFACE));
+    l.setSingleLine();
+    l.setGravity(Gravity.CENTER);
+    l.setPadding(0, dp(4), 0, 0);
+    t.addView(l);
+    t.setContentDescription(label);
+    t.setClickable(true);
+    t.setFocusable(true);
+    t.setOnClickListener(
+        v -> {
+          if (busy) return;
+          v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+          action.run();
+        });
+    return t;
+  }
+
+  void tileRow(LinearLayout grid, View a, View b) {
+    LinearLayout row = new LinearLayout(cover);
+    for (View v : new View[] {a, b}) {
+      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(58), 1);
+      lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+      row.addView(v, lp);
+    }
+    grid.addView(row);
+  }
+
+  com.google.android.material.slider.Slider volumeSlider() {
+    com.google.android.material.slider.Slider s =
+        new com.google.android.material.slider.Slider(cover);
+    int max = Media.maxVolume(this);
+    s.setValueFrom(0);
+    s.setValueTo(max);
+    s.setStepSize(1);
+    s.setValue(Math.max(0, Math.min(max, Media.volume(this))));
+    s.setLabelBehavior(com.google.android.material.slider.LabelFormatter.LABEL_GONE);
+    s.setTickVisible(false);
+    s.setContentDescription("Volumen multimedia");
+    s.addOnChangeListener(
+        (slider, value, fromUser) -> {
+          if (fromUser) Media.setVolume(this, Math.round(value));
+        });
+    // Keep the panel's swipe-to-close from stealing horizontal drags on the slider.
+    s.setOnTouchListener(
+        (v, e) -> {
+          if (e.getActionMasked() == MotionEvent.ACTION_DOWN)
+            v.getParent().requestDisallowInterceptTouchEvent(true);
+          return false;
+        });
+    return s;
   }
 
   void menu() {
     catalogMode = false;
     expanded = true;
+    Media media = Media.get(this);
     LinearLayout box = layout("");
-    TextView info = MaterialUi.text(cover, "", false);
-    info.setText("Control de música");
-    info.setTag("heading");
-    info.setTextColor(MaterialUi.color(cover, MaterialUi.ON_SURFACE));
-    info.setTextSize(15);
-    info.setGravity(Gravity.CENTER);
-    box.addView(info, new LinearLayout.LayoutParams(-1, dp(30)));
-    LinearLayout transport = new LinearLayout(cover);
-    box.addView(transport);
-    musicButton(transport, "|◀", "Canción anterior", () -> mediaAction("previous", info));
-    musicButton(transport, "▶ / Ⅱ", "Reproducir o pausar", () -> mediaAction("play-pause", info));
-    musicButton(transport, "▶|", "Canción siguiente", () -> mediaAction("next", info));
-    TextView volume = MaterialUi.text(cover, "", false);
-    volume.setText("Volumen multimedia");
-    volume.setTextColor(MaterialUi.color(cover, MaterialUi.ON_SURFACE));
-    volume.setTextSize(12);
-    volume.setGravity(Gravity.CENTER);
-    box.addView(volume, new LinearLayout.LayoutParams(-1, dp(24)));
-    LinearLayout audio = new LinearLayout(cover);
-    box.addView(audio);
-    musicButton(audio, "−", "Bajar volumen multimedia", () -> musicVolume("lower", volume));
-    musicButton(audio, "+", "Subir volumen multimedia", () -> musicVolume("raise", volume));
-    button(
-        box,
-        "Escritorio",
-        () -> {
+    LinearLayout columns = new LinearLayout(cover);
+    box.addView(columns, new LinearLayout.LayoutParams(-1, -2));
+
+    // Left: now playing, transport and volume.
+    LinearLayout music = new LinearLayout(cover);
+    music.setOrientation(LinearLayout.VERTICAL);
+    LinearLayout.LayoutParams musicLp = new LinearLayout.LayoutParams(0, -2, 1.35f);
+    musicLp.rightMargin = dp(8);
+    columns.addView(music, musicLp);
+
+    LinearLayout now = new LinearLayout(cover);
+    now.setGravity(Gravity.CENTER_VERTICAL);
+    music.addView(now, new LinearLayout.LayoutParams(-1, dp(64)));
+    com.google.android.material.imageview.ShapeableImageView art =
+        new com.google.android.material.imageview.ShapeableImageView(cover);
+    art.setShapeAppearanceModel(
+        art.getShapeAppearanceModel().toBuilder().setAllCornerSizes(dp(12)).build());
+    art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+    art.setBackgroundColor(
+        MaterialUi.color(cover, com.google.android.material.R.attr.colorSurfaceContainerHigh));
+    now.addView(art, new LinearLayout.LayoutParams(dp(56), dp(56)));
+    LinearLayout texts = new LinearLayout(cover);
+    texts.setOrientation(LinearLayout.VERTICAL);
+    texts.setPadding(dp(10), 0, 0, 0);
+    now.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+    TextView title = MaterialUi.text(cover, "", true);
+    title.setTag("keep");
+    title.setTextSize(15);
+    title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+    title.setSingleLine();
+    title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    texts.addView(title);
+    TextView artist = MaterialUi.text(cover, "", false);
+    artist.setTag("keep");
+    artist.setTextSize(13);
+    artist.setSingleLine();
+    artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    texts.addView(artist);
+    TextView source = MaterialUi.text(cover, "", false);
+    source.setTag("keep");
+    source.setTextSize(12);
+    source.setTextColor(MaterialUi.color(cover, androidx.appcompat.R.attr.colorPrimary));
+    source.setSingleLine();
+    texts.addView(source);
+    MaterialUi.ripple(now);
+    now.setOnClickListener(
+        v -> {
+          if (!media.available()) {
+            run(
+                "grant-media",
+                r -> {
+                  chip("Listo: ya veo qué suena");
+                  main.postDelayed(
+                      () -> {
+                        Media.get(this).start();
+                        if (expanded && !catalogMode) menu();
+                      },
+                      800);
+                },
+                e -> error(e));
+            return;
+          }
           bubble();
-          run("launch local.flip6.minipanel", r -> {}, e -> error(e));
+          String pkg = media.hasSession() ? media.pkg() : "com.spotify.music";
+          run("launch " + pkg, r -> {}, e -> error(e));
         });
-    button(box, "Cerrar apps", () -> closeApps());
-    button(box, "Brillo y controles", () -> controls());
-    button(box, "Apps y navegación", () -> navigation());
-    show(box, dp(280), -2);
+
+    LinearLayout transport = new LinearLayout(cover);
+    LinearLayout.LayoutParams transportLp = new LinearLayout.LayoutParams(-1, -2);
+    transportLp.topMargin = dp(8);
+    music.addView(transport, transportLp);
+    musicButton(transport, "", "Canción anterior", () -> mediaAction("previous", source));
+    musicButton(transport, "", "Reproducir o pausar", () -> mediaAction("play-pause", source));
+    musicButton(transport, "", "Canción siguiente", () -> mediaAction("next", source));
+    com.google.android.material.button.MaterialButton play =
+        (com.google.android.material.button.MaterialButton) transport.getChildAt(1);
+
+    LinearLayout vol = new LinearLayout(cover);
+    vol.setGravity(Gravity.CENTER_VERTICAL);
+    LinearLayout.LayoutParams volLp = new LinearLayout.LayoutParams(-1, dp(44));
+    volLp.topMargin = dp(4);
+    music.addView(vol, volLp);
+    ImageView speaker = new ImageView(cover);
+    speaker.setImageResource(R.drawable.ic_volume);
+    speaker.setColorFilter(MaterialUi.color(cover, MaterialUi.MUTED));
+    vol.addView(speaker, new LinearLayout.LayoutParams(dp(20), dp(20)));
+    com.google.android.material.slider.Slider slider = volumeSlider();
+    vol.addView(slider, new LinearLayout.LayoutParams(0, -2, 1));
+
+    // Right: shortcuts.
+    LinearLayout grid = new LinearLayout(cover);
+    grid.setOrientation(LinearLayout.VERTICAL);
+    columns.addView(grid, new LinearLayout.LayoutParams(0, -2, 1));
+    tileRow(grid, tile(R.drawable.ic_apps, "Apps", this::allApps), tile(R.drawable.ic_recents, "Abiertas", () -> tasks(false)));
+    tileRow(grid, tile(R.drawable.ic_close, "Cerrar", this::closeApps), tile(R.drawable.ic_tune, "Ajustes", this::controls));
+    tileRow(grid, tile(R.drawable.ic_back, "Atrás", () -> navigate("back")), tile(R.drawable.ic_home, "Inicio", () -> navigate("home")));
+
+    show(box, panelWidth(), -2);
+    final View shown = window;
+    Runnable refresh =
+        () -> {
+          if (window != shown) return;
+          boolean ok = media.available();
+          if (!ok) {
+            title.setText("Ver qué suena");
+            artist.setText("Toca aquí para activarlo");
+            source.setText("Una sola vez · usa root");
+          } else if (!media.hasSession() || media.title().isEmpty()) {
+            title.setText("Nada sonando");
+            artist.setText("Toca para abrir Spotify");
+            source.setText("");
+          } else {
+            title.setText(media.title());
+            artist.setText(media.artist().isEmpty() ? media.appLabel() : media.artist());
+            source.setText((media.isPlaying() ? "Sonando · " : "En pausa · ") + media.appLabel());
+          }
+          android.graphics.Bitmap bitmap = ok ? media.art(256) : null;
+          if (bitmap != null) {
+            art.setImageBitmap(bitmap);
+            art.setPadding(0, 0, 0, 0);
+            art.clearColorFilter();
+          } else {
+            art.setImageResource(R.drawable.ic_music);
+            art.setPadding(dp(14), dp(14), dp(14), dp(14));
+            art.setColorFilter(MaterialUi.color(cover, MaterialUi.MUTED));
+          }
+          MaterialUi.icon(
+              play,
+              media.isPlaying() ? R.drawable.ic_pause : R.drawable.ic_play,
+              media.isPlaying() ? "Pausar" : "Reproducir");
+          int v = Media.volume(this);
+          if (Math.round(slider.getValue()) != v && v <= slider.getValueTo()) slider.setValue(v);
+        };
+    nowPlayingView = refresh;
+    refresh.run();
+    title.post(refresh);
   }
 
   void musicButton(LinearLayout row, String label, String description, Runnable action) {
@@ -414,80 +711,142 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
   }
 
   void mediaAction(String key, TextView info) {
+    // Direct session control first: instant, no root and works for any player.
+    if (Media.get(this).command(key)) return;
     info.setText("Enviando...");
     run(
         "media " + key,
         r -> {
-          if (info.isAttachedToWindow()) info.setText("Control de música");
-          info.setTag("heading");
+          if (info.isAttachedToWindow()) info.setText("");
         },
         e -> {
           if (info.isAttachedToWindow()) info.setText(e);
         });
   }
 
-  void musicVolume(String direction, TextView info) {
-    run(
-        "volume " + direction,
-        r -> {
-          if (info.isAttachedToWindow())
-            info.setText("Volumen multimedia · " + r.optString("volume", "—"));
-        },
-        e -> {
-          if (info.isAttachedToWindow()) info.setText(e);
-        });
+  TextView caption(LinearLayout box, String value) {
+    TextView t = MaterialUi.text(cover, value, false);
+    t.setTag("keep");
+    t.setTextSize(12);
+    t.setTextColor(MaterialUi.color(cover, MaterialUi.MUTED));
+    t.setPadding(dp(4), dp(4), 0, dp(2));
+    box.addView(t);
+    return t;
+  }
+
+  com.google.android.material.button.MaterialButton chipButton(
+      LinearLayout row, String label, Runnable action) {
+    com.google.android.material.button.MaterialButton b =
+        MaterialUi.button(
+            cover,
+            label,
+            () -> {
+              if (!busy) action.run();
+            });
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), 1);
+    lp.setMargins(dp(2), 0, dp(2), 0);
+    row.addView(b, lp);
+    return b;
   }
 
   void controls() {
     catalogMode = false;
     expanded = true;
-    LinearLayout box = layout("Controles rápidos");
-    TextView info = MaterialUi.text(cover, "", false);
-    info.setText("Consultando...");
+    LinearLayout box = layout("");
+    TextView info = MaterialUi.text(cover, "Consultando…", false);
+    info.setTag("keep");
+    info.setTextSize(15);
+    info.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+    info.setSingleLine();
     info.setTextColor(MaterialUi.color(cover, MaterialUi.ON_SURFACE));
-    info.setTextSize(13);
     box.addView(info);
-    TextView hint = MaterialUi.text(cover, "", false);
-    hint.setText("Volumen multimedia");
-    hint.setTextColor(MaterialUi.color(cover, MaterialUi.ON_SURFACE));
-    hint.setTextSize(12);
-    box.addView(hint);
-    LinearLayout audio = new LinearLayout(cover);
-    box.addView(audio);
-    quickButton(audio, "−", () -> adjustControl("volume lower", info));
-    quickButton(audio, "+", () -> adjustControl("volume raise", info));
-    TextView light = MaterialUi.text(cover, "", false);
-    light.setText("Brillo exterior · −/+ cambia a manual");
-    light.setTextColor(MaterialUi.color(cover, MaterialUi.ON_SURFACE));
-    light.setTextSize(12);
+
+    caption(box, "Brillo de esta pantalla");
+    LinearLayout light = new LinearLayout(cover);
     box.addView(light);
-    LinearLayout brightness = new LinearLayout(cover);
-    box.addView(brightness);
-    quickButton(brightness, "−", () -> adjustControl("brightness down", info));
-    quickButton(brightness, "+", () -> adjustControl("brightness up", info));
-    button(box, "Brillo automático", () -> adjustControl("brightness auto", info));
-    button(box, "Volver", () -> menu());
-    show(box, dp(280), -2);
+    chipButton(light, "−", () -> adjustControl("brightness down", info))
+        .setContentDescription("Menos brillo");
+    chipButton(light, "+", () -> adjustControl("brightness up", info))
+        .setContentDescription("Más brillo");
+    chipButton(light, "Auto", () -> adjustControl("brightness auto", info))
+        .setContentDescription("Brillo automático");
+
+    caption(box, "Cable USB");
+    LinearLayout usb = new LinearLayout(cover);
+    box.addView(usb);
+    chipButton(usb, "Archivos", () -> usbMode("mtp", info))
+        .setContentDescription("USB en modo transferir archivos");
+    chipButton(usb, "Solo carga", () -> usbMode("none", info))
+        .setContentDescription("USB solo para cargar");
+
+    LinearLayout rescueRow = new LinearLayout(cover);
+    rescueRow.setGravity(Gravity.CENTER_VERTICAL);
+    LinearLayout.LayoutParams rescueLp = new LinearLayout.LayoutParams(-1, dp(44));
+    rescueLp.topMargin = dp(2);
+    box.addView(rescueRow, rescueLp);
+    TextView rescueText =
+        MaterialUi.text(cover, "Traer aquí lo que se abra en la interna", false);
+    rescueText.setTag("keep");
+    rescueText.setTextSize(13);
+    rescueText.setTextColor(MaterialUi.color(cover, MaterialUi.ON_SURFACE));
+    rescueText.setPadding(dp(4), 0, dp(8), 0);
+    rescueRow.addView(rescueText, new LinearLayout.LayoutParams(0, -2, 1));
+    com.google.android.material.materialswitch.MaterialSwitch toggle =
+        new com.google.android.material.materialswitch.MaterialSwitch(cover);
+    toggle.setChecked(getSharedPreferences("panel", 0).getBoolean("rescue", true));
+    toggle.setContentDescription("Rescate automático de la pantalla interna");
+    toggle.setOnCheckedChangeListener(
+        (b, on) -> getSharedPreferences("panel", 0).edit().putBoolean("rescue", on).apply());
+    rescueRow.addView(toggle);
+
+    LinearLayout bottom = new LinearLayout(cover);
+    LinearLayout.LayoutParams bottomLp = new LinearLayout.LayoutParams(-1, -2);
+    box.addView(bottom, bottomLp);
+    MaterialUi.tone(chipButton(bottom, "Traer de la interna", () -> tasks(true)), 0);
+    MaterialUi.tone(chipButton(bottom, "Volver", this::menu), 0);
+    show(box, panelWidth(), -2);
     adjustControl("controls", info);
   }
 
-  void quickButton(LinearLayout row, String label, Runnable action) {
-    musicButton(row, label, label.equals("−") ? "Disminuir" : "Aumentar", action);
+  void usbMode(String mode, TextView info) {
+    info.setText("Cambiando USB…");
+    run(
+        "usb " + mode,
+        r -> {
+          if (info.isAttachedToWindow()) info.setText("USB: " + usbLabel(r.optString("usb")));
+        },
+        e -> {
+          if (info.isAttachedToWindow()) info.setText("No se pudo: " + e);
+        });
+  }
+
+  static String usbLabel(String config) {
+    if (config.contains("mtp")) return "archivos";
+    if (config.contains("ptp")) return "fotos (PTP)";
+    if (config.equals("adb")) return "solo carga";
+    return "solo carga";
   }
 
   void adjustControl(String action, TextView info) {
-    info.setText("Aplicando...");
+    info.setText("Aplicando…");
     run(
         action,
         r -> {
           if (!info.isAttachedToWindow()) return;
-          info.setText(
-              "Volumen "
-                  + r.optString("volume", "—")
-                  + " · Brillo "
+          String light =
+              "Brillo "
                   + (r.optBoolean("auto")
-                      ? "auto"
-                      : Math.round(r.optInt("brightness") * 100f / 255) + "%"));
+                      ? "automático"
+                      : Math.round(r.optInt("brightness") * 100f / 255) + "%");
+          info.setText(light);
+          if (action.equals("controls"))
+            run(
+                "usb status",
+                u -> {
+                  if (info.isAttachedToWindow())
+                    info.setText(light + " · USB: " + usbLabel(u.optString("usb")));
+                },
+                e -> {});
         },
         e -> {
           if (info.isAttachedToWindow()) info.setText("No se pudo: " + e);
@@ -538,7 +897,7 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
     t.setTextSize(14);
     box.addView(t);
     button(box, "Volver", () -> menu());
-    show(box, dp(270), -2);
+    show(box, panelWidth(), -2);
   }
 
   void closeApps() {
@@ -547,7 +906,7 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
     LinearLayout loading = layout("Cerrar apps");
     TextView hint = MaterialUi.text(cover, "Consultando ventanas...", false);
     loading.addView(hint);
-    show(loading, dp(280), -2);
+    show(loading, panelWidth(), -2);
     final View origin = window;
     run(
         "list",
@@ -622,7 +981,7 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
               list.addView(MaterialUi.text(cover, "No hay ventanas de apps para cerrar.", false));
             button(box, "Actualizar", () -> closeApps());
             button(box, "Volver", () -> menu());
-            show(box, dp(280), cover.getResources().getDisplayMetrics().heightPixels - dp(32));
+            show(box, panelWidth(), cover.getResources().getDisplayMetrics().heightPixels - dp(32));
           } catch (Exception e) {
             error(e.getMessage());
           }
@@ -645,9 +1004,10 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
             LinearLayout list = new LinearLayout(cover);
             list.setOrientation(LinearLayout.VERTICAL);
             scroll.addView(list);
-            box.addView(scroll, new LinearLayout.LayoutParams(-1, dp(145)));
+            box.addView(scroll, new LinearLayout.LayoutParams(-1, dp(176)));
             JSONArray items = r.getJSONArray("items");
             int count = 0;
+            java.util.HashSet<String> shownPkgs = new java.util.HashSet<>();
             for (int i = 0; i < items.length(); i++) {
               JSONObject item = items.getJSONObject(i);
               int display = item.getInt("display"), id = item.getInt("id");
@@ -661,13 +1021,11 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
               } catch (Exception ignored) {
               }
               final int task = id;
-              button(
-                  list,
-                  label + (display == 0 ? " · interna" : " · exterior"),
-                  () -> {
-                    bubble();
-                    run("switch " + task, x -> {}, e -> error(e));
-                  });
+              if (!shownPkgs.add(pkg)) continue;
+              list.addView(taskRow(pkg, label, display == 0, () -> {
+                bubble();
+                run("switch " + task, x -> {}, e -> error(e));
+              }));
               count++;
             }
             if (count == 0) {
@@ -680,12 +1038,40 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
               list.addView(empty);
             }
             button(box, "Volver", () -> menu());
-            show(box, dp(280), -2);
+            show(box, panelWidth(), -2);
           } catch (Exception e) {
             error(e.getMessage());
           }
         },
         e -> error(e));
+  }
+
+  // One open app: icon, name and, when it is stuck on the inner screen, a hint.
+  View taskRow(String pkg, String label, boolean inner, Runnable action) {
+    LinearLayout row = new LinearLayout(cover);
+    row.setGravity(Gravity.CENTER_VERTICAL);
+    row.setPadding(dp(8), 0, dp(8), 0);
+    row.setMinimumHeight(dp(52));
+    ImageView icon = new ImageView(cover);
+    try {
+      icon.setImageDrawable(getPackageManager().getApplicationIcon(pkg));
+    } catch (Exception ignored) {
+    }
+    row.addView(icon, new LinearLayout.LayoutParams(dp(30), dp(30)));
+    TextView name = MaterialUi.text(cover, inner ? label + "\nEn la interna · toca para traerla" : label, false);
+    name.setTag("keep");
+    name.setTextSize(14);
+    name.setTextColor(MaterialUi.color(cover, MaterialUi.ON_SURFACE));
+    name.setPadding(dp(12), 0, 0, 0);
+    name.setMaxLines(2);
+    row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+    MaterialUi.ripple(row);
+    row.setContentDescription((inner ? "Traer " : "Abrir ") + label);
+    row.setOnClickListener(
+        v -> {
+          if (!busy) action.run();
+        });
+    return row;
   }
 
   static class AppEntry {
@@ -850,7 +1236,7 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
         });
     button(box, "Volver", () -> menu());
     render[0].run();
-    show(box, dp(285), cover.getResources().getDisplayMetrics().heightPixels - dp(32));
+    show(box, panelWidth(), cover.getResources().getDisplayMetrics().heightPixels - dp(32));
   }
 
   public void onDisplayAdded(int id) {
@@ -880,6 +1266,8 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
     if (dm != null) dm.unregisterDisplayListener(this);
     remove();
     executor.shutdownNow();
+    rescueExecutor.shutdownNow();
+    Media.get(this).unlisten(mediaChanged);
     super.onDestroy();
   }
 }

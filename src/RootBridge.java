@@ -98,6 +98,51 @@ public class RootBridge {
           items.put(item);
         }
         result.put("items", items);
+      } else if (action.equals("rescue")) {
+        // Bring apps that became visible on the dark inner screen to the cover. Only while closed.
+        JSONArray moved = new JSONArray();
+        String state = command("/system/bin/dumpsys", "device_state");
+        if (state.contains("mCommittedState=Optional[DeviceState{identifier=0,")) {
+          // Root tasks come top to bottom. On the inner display, a standard task above the
+          // launcher is what the user would see if that screen worked; older ones sit below.
+          boolean belowHome = false;
+          for (Object root : roots()) {
+            if (number(root, "displayId") != 0) continue;
+            int kind = type(root);
+            if (kind == 2) belowHome = true;
+            if (belowHome || kind != 1) continue;
+            int id = number(root, "taskId");
+            int[] ids = (int[]) field(root, "childTaskIds");
+            if (ids.length != 1 || ids[0] != id) continue;
+            ComponentName top = (ComponentName) field(root, "topActivity");
+            if (top == null) continue;
+            String pkg = top.getPackageName();
+            if (pkg.equals("local.flip6.minipanel")
+                || pkg.equals("com.android.systemui")
+                || pkg.equals("com.sec.android.app.launcher")) continue;
+            call(
+                "startActivityFromRecents",
+                new Class<?>[] {int.class, Bundle.class},
+                id,
+                ActivityOptions.makeBasic().setLaunchDisplayId(1).toBundle());
+            moved.put(pkg);
+          }
+        }
+        result.put("moved", moved);
+      } else if (action.equals("usb")) {
+        // ADB, when enabled, is kept by the system on top of the chosen function.
+        if (args[1].equals("mtp")) command("/system/bin/svc", "usb", "setFunctions", "mtp");
+        else if (args[1].equals("none")) command("/system/bin/svc", "usb", "setFunctions");
+        else if (!args[1].equals("status")) throw new Exception("Modo USB no valido");
+        if (!args[1].equals("status")) Thread.sleep(800);
+        result.put("usb", command("/system/bin/getprop", "sys.usb.config").trim());
+      } else if (action.equals("grant-media")) {
+        // Notification access for Mini Panel's own listener only: needed for song info.
+        command(
+            "/system/bin/cmd",
+            "notification",
+            "allow_listener",
+            "local.flip6.minipanel/local.flip6.minipanel.MediaListener");
       } else {
         closed();
         if (action.equals("media")) {

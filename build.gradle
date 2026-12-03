@@ -2,7 +2,7 @@ plugins { id 'com.android.application' version '9.3.1' }
 android {
  namespace 'local.flip6.minipanel'
  compileSdk 36
- defaultConfig { applicationId 'local.flip6.minipanel'; minSdk 31; targetSdk 35; versionCode 5; versionName '0.5-gestures' }
+ defaultConfig { applicationId 'local.flip6.minipanel'; minSdk 31; targetSdk 35; versionCode 6; versionName '0.6-cover-first' }
  sourceSets { main { manifest.srcFile 'AndroidManifest.xml'; java.srcDirs=['src']; res.srcDirs=['res'] } }
  compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
  // Optional private signing configuration; never commit a keystore.

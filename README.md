@@ -54,7 +54,19 @@ Optional distribution signing uses the environment variables `MINIPANEL_KEYSTORE
 
 ## Architecture and permissions
 
-### Latest source changes (after v0.5.0)
+### v0.6 — cover-first (December 2026)
+
+Built for a phone whose inner touchscreen does not work: everything happens on the cover.
+
+- **Now playing:** the edge panel and the cover widget show title, artist, artwork and the real play/pause state of the active player. Updates are pushed by Android's media sessions through a notification-listener component (`MediaListener`) that never reads or stores notifications. Transport buttons and the volume slider no longer need root. Tap the song to open its player.
+- **Automatic rescue:** while the phone is closed, an app that opens on the dark inner screen (an alarm, a link, a share sheet target) is moved to the cover and a short notice says so. Only a window event on display 0 triggers the root check; it can be turned off in **Ajustes**.
+- **Panel that fits:** two columns — music on the left, six shortcuts (Apps, Abiertas, Cerrar, Ajustes, Atrás, Inicio) on the right — with no hidden scroll and clear of the navigation bar.
+- **Ajustes rápidos:** cover brightness, USB mode (files/MTP or charge only) and the rescue switch.
+- **Apps:** larger icons, a separate Favoritas section, open-app list with icons and no duplicates.
+- Grant song info once from the panel (tap "Ver qué suena", uses root) or with `adb shell cmd notification allow_listener local.flip6.minipanel/local.flip6.minipanel.MediaListener`.
+- Android 15 blocks the accessibility service of an APK installed over adb until restricted settings are allowed: `adb shell appops set local.flip6.minipanel ACCESS_RESTRICTED_SETTINGS allow`, then reinstall or re-enable the service.
+
+### Source changes after v0.5.0
 
 - **Close apps:** open the edge menu → **Cerrar apps**. Close individual standard app tasks on the cover or inner display, then refresh the list. This removes the task like dismissing it from Recents; it does not force-stop the package or guarantee that background playback stops. Mini Panel and System UI are excluded. Tasks that cannot be handled individually are rejected.
 - **Spotify screen-on:** while the accessibility overlay is enabled, Mini Panel checks Spotify's active media session through the root bridge every 10 seconds and keeps the cover overlay's screen on during playback. Pausing or a failed check releases this flag (an expanded menu retains its existing screen-on behavior). It does not deliberately wake a screen switched off by the user. No global screen-timeout setting is changed. This relies on the Android media-session dump format and needs verification on other firmware.
