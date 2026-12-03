@@ -60,7 +60,7 @@ Built for a phone whose inner touchscreen does not work: everything happens on t
 
 - **Now playing:** the edge panel and the cover widget show title, artist, artwork and the real play/pause state of the active player. Updates are pushed by Android's media sessions through a notification-listener component (`MediaListener`) that never reads or stores notifications. Transport buttons and the volume slider no longer need root. Tap the song to open its player.
 - **Automatic rescue:** while the phone is closed, an app that opens on the dark inner screen (an alarm, a link, a share sheet target) is moved to the cover and a short notice says so. Only a window event on display 0 triggers the root check; it can be turned off in **Ajustes**.
-- **Panel that fits:** two columns — music on the left, six shortcuts (Apps, Abiertas, Cerrar, Ajustes, Atrás, Inicio) on the right — with no hidden scroll and clear of the navigation bar.
+- **One job per page:** the edge panel is a full-cover sheet with three swipeable pages and bottom tabs — **Música** (large artwork, big transport buttons, volume), **Apps** (a 4-column drawer like the phone's, favorites first, long-press to toggle) and **Más** (Abiertas, Cerrar apps, Brillo y USB, Buscar app, Atrás, Inicio). It reopens on the last page used.
 - **Ajustes rápidos:** cover brightness, USB mode (files/MTP or charge only) and the rescue switch.
 - **Apps:** larger icons, a separate Favoritas section, open-app list with icons and no duplicates.
 - Grant song info once from the panel (tap "Ver qué suena", uses root) or with `adb shell cmd notification allow_listener local.flip6.minipanel/local.flip6.minipanel.MediaListener`.

@@ -513,8 +513,8 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
   void tileRow(LinearLayout grid, View a, View b) {
     LinearLayout row = new LinearLayout(cover);
     for (View v : new View[] {a, b}) {
-      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(58), 1);
-      lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(64), 1);
+      lp.setMargins(dp(4), dp(4), dp(4), dp(4));
       row.addView(v, lp);
     }
     grid.addView(row);
@@ -545,54 +545,170 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
     return s;
   }
 
+  // ---- Full-screen sheet with three pages: Música, Apps, Más. One job per page. ----
+  static final String[] PAGE_NAMES = {"Música", "Apps", "Más"};
+  static final int[] PAGE_ICONS = {R.drawable.ic_music, R.drawable.ic_apps, R.drawable.ic_more};
+
+  int sheetHeight() {
+    // Leave the cover navigation bar uncovered.
+    return cover.getResources().getDisplayMetrics().heightPixels - dp(24);
+  }
+
+  TextView label(String value, float size, int colorAttr, boolean bold) {
+    TextView t = MaterialUi.text(cover, value, false);
+    t.setTag("keep");
+    t.setTextSize(size);
+    t.setTextColor(MaterialUi.color(cover, colorAttr));
+    if (bold) t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+    return t;
+  }
+
   void menu() {
     catalogMode = false;
     expanded = true;
-    Media media = Media.get(this);
-    LinearLayout box = layout("");
-    LinearLayout columns = new LinearLayout(cover);
-    box.addView(columns, new LinearLayout.LayoutParams(-1, -2));
+    LinearLayout sheet = new LinearLayout(cover);
+    sheet.setOrientation(LinearLayout.VERTICAL);
+    androidx.viewpager2.widget.ViewPager2 pager = new androidx.viewpager2.widget.ViewPager2(cover);
+    View[] pages = {musicPage(), appsPage(), morePage()};
+    pager.setOffscreenPageLimit(2);
+    pager.setAdapter(
+        new androidx.recyclerview.widget.RecyclerView.Adapter<
+            androidx.recyclerview.widget.RecyclerView.ViewHolder>() {
+          public int getItemCount() {
+            return pages.length;
+          }
 
-    // Left: now playing, transport and volume.
-    LinearLayout music = new LinearLayout(cover);
-    music.setOrientation(LinearLayout.VERTICAL);
-    LinearLayout.LayoutParams musicLp = new LinearLayout.LayoutParams(0, -2, 1.35f);
-    musicLp.rightMargin = dp(8);
-    columns.addView(music, musicLp);
+          public int getItemViewType(int position) {
+            return position;
+          }
+
+          public androidx.recyclerview.widget.RecyclerView.ViewHolder onCreateViewHolder(
+              ViewGroup parent, int type) {
+            View page = pages[type];
+            if (page.getParent() != null) ((ViewGroup) page.getParent()).removeView(page);
+            page.setLayoutParams(new ViewGroup.LayoutParams(-1, -1));
+            return new androidx.recyclerview.widget.RecyclerView.ViewHolder(page) {};
+          }
+
+          public void onBindViewHolder(
+              androidx.recyclerview.widget.RecyclerView.ViewHolder holder, int position) {}
+        });
+    sheet.addView(pager, new LinearLayout.LayoutParams(-1, 0, 1));
+
+    // Bottom tabs plus a close button.
+    LinearLayout tabs = new LinearLayout(cover);
+    tabs.setGravity(Gravity.CENTER_VERTICAL);
+    tabs.setPadding(dp(6), 0, dp(6), dp(4));
+    sheet.addView(tabs, new LinearLayout.LayoutParams(-1, dp(52)));
+    LinearLayout[] tabViews = new LinearLayout[3];
+    for (int i = 0; i < 3; i++) {
+      final int index = i;
+      LinearLayout tab = new LinearLayout(cover);
+      tab.setGravity(Gravity.CENTER);
+      ImageView icon = new ImageView(cover);
+      icon.setImageResource(PAGE_ICONS[i]);
+      tab.addView(icon, new LinearLayout.LayoutParams(dp(20), dp(20)));
+      TextView name = label(PAGE_NAMES[i], 13, MaterialUi.ON_SURFACE, false);
+      name.setPadding(dp(6), 0, 0, 0);
+      tab.addView(name);
+      tab.setContentDescription(PAGE_NAMES[i]);
+      tab.setClickable(true);
+      tab.setOnClickListener(v -> pager.setCurrentItem(index, true));
+      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1);
+      lp.setMargins(dp(2), 0, dp(2), 0);
+      tabs.addView(tab, lp);
+      tabViews[i] = tab;
+    }
+    ImageView close = new ImageView(cover);
+    close.setImageResource(R.drawable.ic_close);
+    close.setColorFilter(MaterialUi.color(cover, MaterialUi.MUTED));
+    close.setPadding(dp(10), dp(10), dp(10), dp(10));
+    close.setContentDescription("Cerrar panel");
+    MaterialUi.ripple(close);
+    close.setOnClickListener(v -> bubble());
+    tabs.addView(close, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+    Runnable paintTabs =
+        () -> {
+          for (int i = 0; i < 3; i++) {
+            boolean on = pager.getCurrentItem() == i;
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(20));
+            bg.setColor(
+                on
+                    ? MaterialUi.color(
+                        cover, com.google.android.material.R.attr.colorSecondaryContainer)
+                    : 0);
+            tabViews[i].setBackground(bg);
+            int fg =
+                MaterialUi.color(
+                    cover,
+                    on
+                        ? com.google.android.material.R.attr.colorOnSecondaryContainer
+                        : MaterialUi.MUTED);
+            ((ImageView) tabViews[i].getChildAt(0)).setColorFilter(fg);
+            ((TextView) tabViews[i].getChildAt(1)).setTextColor(fg);
+          }
+        };
+    pager.registerOnPageChangeCallback(
+        new androidx.viewpager2.widget.ViewPager2.OnPageChangeCallback() {
+          @Override
+          public void onPageSelected(int position) {
+            getSharedPreferences("panel", 0).edit().putInt("page", position).apply();
+            paintTabs.run();
+          }
+        });
+    pager.setCurrentItem(
+        Math.max(0, Math.min(2, getSharedPreferences("panel", 0).getInt("page", 0))), false);
+    paintTabs.run();
+    show(sheet, panelWidth(), sheetHeight());
+    final View shown = window;
+    Runnable music = musicRefresh;
+    Runnable refresh =
+        () -> {
+          if (window == shown && music != null) music.run();
+        };
+    nowPlayingView = refresh;
+    refresh.run();
+    sheet.post(refresh);
+  }
+
+  Runnable musicRefresh;
+
+  View musicPage() {
+    Media media = Media.get(this);
+    LinearLayout page = new LinearLayout(cover);
+    page.setOrientation(LinearLayout.VERTICAL);
+    page.setGravity(Gravity.CENTER_VERTICAL);
+    page.setPadding(dp(16), dp(10), dp(16), dp(2));
 
     LinearLayout now = new LinearLayout(cover);
     now.setGravity(Gravity.CENTER_VERTICAL);
-    music.addView(now, new LinearLayout.LayoutParams(-1, dp(64)));
+    page.addView(now, new LinearLayout.LayoutParams(-1, -2));
     com.google.android.material.imageview.ShapeableImageView art =
         new com.google.android.material.imageview.ShapeableImageView(cover);
     art.setShapeAppearanceModel(
-        art.getShapeAppearanceModel().toBuilder().setAllCornerSizes(dp(12)).build());
+        art.getShapeAppearanceModel().toBuilder().setAllCornerSizes(dp(16)).build());
     art.setScaleType(ImageView.ScaleType.CENTER_CROP);
     art.setBackgroundColor(
         MaterialUi.color(cover, com.google.android.material.R.attr.colorSurfaceContainerHigh));
-    now.addView(art, new LinearLayout.LayoutParams(dp(56), dp(56)));
+    now.addView(art, new LinearLayout.LayoutParams(dp(80), dp(80)));
     LinearLayout texts = new LinearLayout(cover);
     texts.setOrientation(LinearLayout.VERTICAL);
-    texts.setPadding(dp(10), 0, 0, 0);
+    texts.setPadding(dp(14), 0, 0, 0);
     now.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
-    TextView title = MaterialUi.text(cover, "", true);
-    title.setTag("keep");
-    title.setTextSize(15);
-    title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-    title.setSingleLine();
+    TextView title = label("", 18, MaterialUi.ON_SURFACE, true);
+    title.setMaxLines(2);
     title.setEllipsize(android.text.TextUtils.TruncateAt.END);
     texts.addView(title);
-    TextView artist = MaterialUi.text(cover, "", false);
-    artist.setTag("keep");
-    artist.setTextSize(13);
+    TextView artist = label("", 15, MaterialUi.MUTED, false);
     artist.setSingleLine();
     artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    artist.setPadding(0, dp(2), 0, 0);
     texts.addView(artist);
-    TextView source = MaterialUi.text(cover, "", false);
-    source.setTag("keep");
-    source.setTextSize(12);
-    source.setTextColor(MaterialUi.color(cover, androidx.appcompat.R.attr.colorPrimary));
+    TextView source = label("", 13, androidx.appcompat.R.attr.colorPrimary, false);
     source.setSingleLine();
+    source.setPadding(0, dp(4), 0, 0);
     texts.addView(source);
     MaterialUi.ripple(now);
     now.setOnClickListener(
@@ -617,41 +733,36 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
           run("launch " + pkg, r -> {}, e -> error(e));
         });
 
+    // Transport: big round play between two smaller buttons.
     LinearLayout transport = new LinearLayout(cover);
-    LinearLayout.LayoutParams transportLp = new LinearLayout.LayoutParams(-1, -2);
-    transportLp.topMargin = dp(8);
-    music.addView(transport, transportLp);
-    musicButton(transport, "", "Canción anterior", () -> mediaAction("previous", source));
-    musicButton(transport, "", "Reproducir o pausar", () -> mediaAction("play-pause", source));
-    musicButton(transport, "", "Canción siguiente", () -> mediaAction("next", source));
+    transport.setGravity(Gravity.CENTER);
+    LinearLayout.LayoutParams transportLp = new LinearLayout.LayoutParams(-1, dp(64));
+    transportLp.topMargin = dp(10);
+    page.addView(transport, transportLp);
+    com.google.android.material.button.MaterialButton previous =
+        roundButton(transport, R.drawable.ic_previous, "Canción anterior", 52, 1,
+            () -> mediaAction("previous", source));
     com.google.android.material.button.MaterialButton play =
-        (com.google.android.material.button.MaterialButton) transport.getChildAt(1);
+        roundButton(transport, R.drawable.ic_play, "Reproducir", 64, 2,
+            () -> mediaAction("play-pause", source));
+    roundButton(transport, R.drawable.ic_next, "Canción siguiente", 52, 1,
+        () -> mediaAction("next", source));
+    ((LinearLayout.LayoutParams) play.getLayoutParams()).setMargins(dp(24), 0, dp(24), 0);
 
     LinearLayout vol = new LinearLayout(cover);
     vol.setGravity(Gravity.CENTER_VERTICAL);
-    LinearLayout.LayoutParams volLp = new LinearLayout.LayoutParams(-1, dp(44));
+    LinearLayout.LayoutParams volLp = new LinearLayout.LayoutParams(-1, dp(40));
     volLp.topMargin = dp(4);
-    music.addView(vol, volLp);
+    page.addView(vol, volLp);
     ImageView speaker = new ImageView(cover);
     speaker.setImageResource(R.drawable.ic_volume);
     speaker.setColorFilter(MaterialUi.color(cover, MaterialUi.MUTED));
-    vol.addView(speaker, new LinearLayout.LayoutParams(dp(20), dp(20)));
+    vol.addView(speaker, new LinearLayout.LayoutParams(dp(22), dp(22)));
     com.google.android.material.slider.Slider slider = volumeSlider();
     vol.addView(slider, new LinearLayout.LayoutParams(0, -2, 1));
 
-    // Right: shortcuts.
-    LinearLayout grid = new LinearLayout(cover);
-    grid.setOrientation(LinearLayout.VERTICAL);
-    columns.addView(grid, new LinearLayout.LayoutParams(0, -2, 1));
-    tileRow(grid, tile(R.drawable.ic_apps, "Apps", this::allApps), tile(R.drawable.ic_recents, "Abiertas", () -> tasks(false)));
-    tileRow(grid, tile(R.drawable.ic_close, "Cerrar", this::closeApps), tile(R.drawable.ic_tune, "Ajustes", this::controls));
-    tileRow(grid, tile(R.drawable.ic_back, "Atrás", () -> navigate("back")), tile(R.drawable.ic_home, "Inicio", () -> navigate("home")));
-
-    show(box, panelWidth(), -2);
-    final View shown = window;
-    Runnable refresh =
+    musicRefresh =
         () -> {
-          if (window != shown) return;
           boolean ok = media.available();
           if (!ok) {
             title.setText("Ver qué suena");
@@ -666,26 +777,213 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
             artist.setText(media.artist().isEmpty() ? media.appLabel() : media.artist());
             source.setText((media.isPlaying() ? "Sonando · " : "En pausa · ") + media.appLabel());
           }
-          android.graphics.Bitmap bitmap = ok ? media.art(256) : null;
+          android.graphics.Bitmap bitmap = ok ? media.art(320) : null;
           if (bitmap != null) {
             art.setImageBitmap(bitmap);
             art.setPadding(0, 0, 0, 0);
             art.clearColorFilter();
           } else {
             art.setImageResource(R.drawable.ic_music);
-            art.setPadding(dp(14), dp(14), dp(14), dp(14));
+            art.setPadding(dp(22), dp(22), dp(22), dp(22));
             art.setColorFilter(MaterialUi.color(cover, MaterialUi.MUTED));
           }
-          MaterialUi.icon(
-              play,
-              media.isPlaying() ? R.drawable.ic_pause : R.drawable.ic_play,
-              media.isPlaying() ? "Pausar" : "Reproducir");
+          boolean playing = media.isPlaying();
+          play.setIconResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+          play.setContentDescription(playing ? "Pausar" : "Reproducir");
           int v = Media.volume(this);
           if (Math.round(slider.getValue()) != v && v <= slider.getValueTo()) slider.setValue(v);
         };
-    nowPlayingView = refresh;
-    refresh.run();
-    title.post(refresh);
+    return page;
+  }
+
+  com.google.android.material.button.MaterialButton roundButton(
+      LinearLayout row, int icon, String description, int size, int tone, Runnable action) {
+    com.google.android.material.button.MaterialButton b =
+        MaterialUi.button(
+            cover,
+            "",
+            () -> {
+              if (!busy) action.run();
+            });
+    MaterialUi.tone(b, tone);
+    MaterialUi.icon(b, icon, description);
+    b.setIconSize(dp(size >= 64 ? 32 : 26));
+    b.setIconGravity(com.google.android.material.button.MaterialButton.ICON_GRAVITY_TEXT_START);
+    b.setInsetTop(0);
+    b.setInsetBottom(0);
+    b.setPadding(0, 0, 0, 0);
+    b.setIconPadding(0);
+    b.setCornerRadius(dp(size / 2));
+    b.setMinimumHeight(0);
+    b.setMinHeight(0);
+    row.addView(b, new LinearLayout.LayoutParams(dp(size), dp(size)));
+    // Center the icon in a square button.
+    b.setIconGravity(com.google.android.material.button.MaterialButton.ICON_GRAVITY_TEXT_START);
+    b.setGravity(Gravity.CENTER);
+    return b;
+  }
+
+  static class AppItem {
+    final String pkg, label;
+    final android.graphics.drawable.Drawable icon;
+    final String header;
+
+    AppItem(String pkg, String label, android.graphics.drawable.Drawable icon, String header) {
+      this.pkg = pkg;
+      this.label = label;
+      this.icon = icon;
+      this.header = header;
+    }
+  }
+
+  // Like the phone's app drawer: 4 columns, favorites first, long-press to toggle favorite.
+  View appsPage() {
+    androidx.recyclerview.widget.RecyclerView list =
+        new androidx.recyclerview.widget.RecyclerView(cover);
+    list.setPadding(dp(8), dp(8), dp(8), dp(8));
+    list.setClipToPadding(false);
+    list.setNestedScrollingEnabled(true);
+    androidx.recyclerview.widget.GridLayoutManager grid =
+        new androidx.recyclerview.widget.GridLayoutManager(cover, 4);
+    list.setLayoutManager(grid);
+    java.util.ArrayList<AppItem> items = new java.util.ArrayList<>();
+    grid.setSpanSizeLookup(
+        new androidx.recyclerview.widget.GridLayoutManager.SpanSizeLookup() {
+          @Override
+          public int getSpanSize(int position) {
+            return items.get(position).header != null ? 4 : 1;
+          }
+        });
+    Runnable[] load = new Runnable[1];
+    androidx.recyclerview.widget.RecyclerView.Adapter<
+            androidx.recyclerview.widget.RecyclerView.ViewHolder>
+        adapter =
+            new androidx.recyclerview.widget.RecyclerView.Adapter<
+                androidx.recyclerview.widget.RecyclerView.ViewHolder>() {
+              public int getItemCount() {
+                return items.size();
+              }
+
+              public int getItemViewType(int position) {
+                return items.get(position).header != null ? 1 : 0;
+              }
+
+              public androidx.recyclerview.widget.RecyclerView.ViewHolder onCreateViewHolder(
+                  ViewGroup parent, int type) {
+                if (type == 1) {
+                  TextView h = label("", 12, MaterialUi.MUTED, false);
+                  h.setPadding(dp(8), dp(6), 0, dp(4));
+                  h.setLayoutParams(new ViewGroup.LayoutParams(-1, -2));
+                  return new androidx.recyclerview.widget.RecyclerView.ViewHolder(h) {};
+                }
+                LinearLayout cell = new LinearLayout(cover);
+                cell.setOrientation(LinearLayout.VERTICAL);
+                cell.setGravity(Gravity.CENTER_HORIZONTAL);
+                cell.setPadding(dp(2), dp(8), dp(2), dp(8));
+                ImageView icon = new ImageView(cover);
+                cell.addView(icon, new LinearLayout.LayoutParams(dp(44), dp(44)));
+                TextView name = label("", 12, MaterialUi.ON_SURFACE, false);
+                name.setSingleLine();
+                name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                name.setGravity(Gravity.CENTER);
+                name.setPadding(0, dp(6), 0, 0);
+                cell.addView(name, new LinearLayout.LayoutParams(-1, -2));
+                MaterialUi.ripple(cell);
+                cell.setLayoutParams(new ViewGroup.LayoutParams(-1, -2));
+                return new androidx.recyclerview.widget.RecyclerView.ViewHolder(cell) {};
+              }
+
+              public void onBindViewHolder(
+                  androidx.recyclerview.widget.RecyclerView.ViewHolder holder, int position) {
+                AppItem item = items.get(position);
+                if (item.header != null) {
+                  ((TextView) holder.itemView).setText(item.header);
+                  return;
+                }
+                LinearLayout cell = (LinearLayout) holder.itemView;
+                ((ImageView) cell.getChildAt(0)).setImageDrawable(item.icon);
+                ((TextView) cell.getChildAt(1)).setText(item.label);
+                cell.setContentDescription(
+                    "Abrir " + item.label + ". Mantén pulsada para favorita");
+                cell.setOnClickListener(
+                    v -> {
+                      if (busy) return;
+                      bubble();
+                      run("launch " + item.pkg, r -> {}, e -> error(e));
+                    });
+                cell.setOnLongClickListener(
+                    v -> {
+                      java.util.Set<String> favorites =
+                          new java.util.HashSet<>(
+                              getSharedPreferences("panel", 0)
+                                  .getStringSet("favorites", java.util.Collections.emptySet()));
+                      boolean added = favorites.add(item.pkg);
+                      if (!added) favorites.remove(item.pkg);
+                      getSharedPreferences("panel", 0)
+                          .edit()
+                          .putStringSet("favorites", favorites)
+                          .apply();
+                      v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                      chip(item.label + (added ? " en favoritas" : " fuera de favoritas"));
+                      load[0].run();
+                      return true;
+                    });
+              }
+            };
+    list.setAdapter(adapter);
+    load[0] =
+        () -> {
+          android.content.pm.PackageManager pm = getPackageManager();
+          java.util.Set<String> favorites =
+              getSharedPreferences("panel", 0)
+                  .getStringSet("favorites", java.util.Collections.emptySet());
+          java.util.ArrayList<AppItem> all = new java.util.ArrayList<>();
+          java.util.HashSet<String> seen = new java.util.HashSet<>();
+          for (android.content.pm.ResolveInfo ri :
+              pm.queryIntentActivities(
+                  new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+            String pkg = ri.activityInfo.packageName;
+            if (pkg.equals(getPackageName())) continue;
+            if (ri.activityInfo.enabled
+                && ri.activityInfo.applicationInfo.enabled
+                && seen.add(pkg))
+              all.add(new AppItem(pkg, ri.loadLabel(pm).toString(), ri.loadIcon(pm), null));
+          }
+          java.text.Collator collator = java.text.Collator.getInstance();
+          all.sort((a, b) -> collator.compare(a.label, b.label));
+          items.clear();
+          java.util.ArrayList<AppItem> starred = new java.util.ArrayList<>();
+          for (AppItem a : all) if (favorites.contains(a.pkg)) starred.add(a);
+          if (!starred.isEmpty()) {
+            items.add(new AppItem("", "", null, "Favoritas"));
+            items.addAll(starred);
+            items.add(new AppItem("", "", null, "Todas"));
+          }
+          for (AppItem a : all) if (!favorites.contains(a.pkg)) items.add(a);
+          adapter.notifyDataSetChanged();
+        };
+    load[0].run();
+    return list;
+  }
+
+  View morePage() {
+    LinearLayout page = new LinearLayout(cover);
+    page.setOrientation(LinearLayout.VERTICAL);
+    page.setGravity(Gravity.CENTER_VERTICAL);
+    page.setPadding(dp(10), dp(8), dp(10), dp(4));
+    tileRow(page,
+        tile(R.drawable.ic_recents, "Abiertas", () -> tasks(false)),
+        tile(R.drawable.ic_close, "Cerrar apps", this::closeApps));
+    tileRow(page,
+        tile(R.drawable.ic_tune, "Brillo y USB", this::controls),
+        tile(R.drawable.ic_apps, "Buscar app", () -> {
+          bubble();
+          run("launch local.flip6.minipanel", r -> {}, e -> error(e));
+        }));
+    tileRow(page,
+        tile(R.drawable.ic_back, "Atrás", () -> navigate("back")),
+        tile(R.drawable.ic_home, "Inicio", () -> navigate("home")));
+    return page;
   }
 
   void musicButton(LinearLayout row, String label, String description, Runnable action) {
@@ -1072,171 +1370,6 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
           if (!busy) action.run();
         });
     return row;
-  }
-
-  static class AppEntry {
-    String pkg, label;
-    android.graphics.drawable.Drawable icon;
-
-    AppEntry(String p, String l, android.graphics.drawable.Drawable i) {
-      pkg = p;
-      label = l;
-      icon = i;
-    }
-  }
-
-  void allApps() {
-    expanded = true;
-    catalogMode = true;
-    android.content.pm.PackageManager pm = getPackageManager();
-    java.util.ArrayList<AppEntry> apps = new java.util.ArrayList<>();
-    java.util.HashSet<String> seen = new java.util.HashSet<>();
-    Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-    for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(query, 0)) {
-      String pkg = ri.activityInfo.packageName;
-      if (ri.activityInfo.enabled && ri.activityInfo.applicationInfo.enabled && seen.add(pkg))
-        apps.add(new AppEntry(pkg, ri.loadLabel(pm).toString(), ri.loadIcon(pm)));
-    }
-    apps.sort((a, b) -> java.text.Collator.getInstance().compare(a.label, b.label));
-    LinearLayout box = layout("");
-    com.google.android.material.textfield.TextInputLayout searchBox =
-        new com.google.android.material.textfield.TextInputLayout(
-            cover, null, com.google.android.material.R.attr.textInputOutlinedStyle);
-    searchBox.setHint("Buscar apps");
-    searchBox.setEndIconMode(
-        com.google.android.material.textfield.TextInputLayout.END_ICON_CLEAR_TEXT);
-    com.google.android.material.textfield.TextInputEditText search =
-        new com.google.android.material.textfield.TextInputEditText(searchBox.getContext());
-    search.setSingleLine(true);
-    search.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
-    searchBox.addView(search, new LinearLayout.LayoutParams(-1, -2));
-    box.addView(searchBox, new LinearLayout.LayoutParams(-1, -2));
-    com.google.android.material.button.MaterialButtonToggleGroup tabs =
-        new com.google.android.material.button.MaterialButtonToggleGroup(cover);
-    tabs.setSingleSelection(true);
-    tabs.setSelectionRequired(true);
-    LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(-1, dp(48));
-    tabLp.topMargin = dp(8);
-    tabLp.bottomMargin = dp(8);
-    box.addView(tabs, tabLp);
-    com.google.android.material.button.MaterialButton
-        all = MaterialUi.button(cover, "Todas", () -> {}),
-        stars = MaterialUi.button(cover, "Favoritas", () -> {});
-    all.setId(View.generateViewId());
-    stars.setId(View.generateViewId());
-    for (com.google.android.material.button.MaterialButton tab :
-        new com.google.android.material.button.MaterialButton[] {all, stars}) {
-      tab.setCheckable(true);
-      tab.setStrokeWidth(dp(1));
-      tab.setStrokeColor(
-          android.content.res.ColorStateList.valueOf(
-              MaterialUi.color(cover, com.google.android.material.R.attr.colorOutline)));
-      tabs.addView(tab, new LinearLayout.LayoutParams(0, -1, 1));
-    }
-    tabs.check(all.getId());
-    ScrollView scroll = new ScrollView(cover);
-    LinearLayout list = new LinearLayout(cover);
-    list.setOrientation(LinearLayout.VERTICAL);
-    scroll.addView(list);
-    box.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-    java.util.Set<String> favorites =
-        new java.util.HashSet<>(
-            getSharedPreferences("panel", 0)
-                .getStringSet("favorites", java.util.Collections.emptySet()));
-    boolean[] onlyFavorites = {false};
-    Runnable[] render = new Runnable[1];
-    render[0] =
-        () -> {
-          list.removeAllViews();
-          String term = search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
-          MaterialUi.tone(all, onlyFavorites[0] ? 0 : 1);
-          MaterialUi.tone(stars, onlyFavorites[0] ? 1 : 0);
-          int count = 0;
-          for (AppEntry app : apps) {
-            if (onlyFavorites[0] && !favorites.contains(app.pkg)) continue;
-            if (!app.label.toLowerCase(java.util.Locale.ROOT).contains(term)
-                && !app.pkg.toLowerCase(java.util.Locale.ROOT).contains(term)) continue;
-            count++;
-            LinearLayout row = new LinearLayout(cover);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            list.addView(row, new LinearLayout.LayoutParams(-1, dp(56)));
-            LinearLayout open = new LinearLayout(cover);
-            open.setGravity(Gravity.CENTER_VERTICAL);
-            row.addView(open, new LinearLayout.LayoutParams(0, -1, 1));
-            ImageView icon = new ImageView(cover);
-            icon.setImageDrawable(app.icon);
-            open.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
-            TextView label = MaterialUi.text(cover, "", false);
-            label.setText(app.label);
-            label.setTextColor(MaterialUi.color(cover, MaterialUi.ON_SURFACE));
-            label.setTextSize(14);
-            label.setMaxLines(2);
-            label.setPadding(dp(8), 0, 0, 0);
-            open.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-            MaterialUi.ripple(open);
-            open.setContentDescription("Abrir " + app.label);
-            open.setOnClickListener(
-                v -> {
-                  if (busy) return;
-                  ((android.view.inputmethod.InputMethodManager)
-                          cover.getSystemService(INPUT_METHOD_SERVICE))
-                      .hideSoftInputFromWindow(search.getWindowToken(), 0);
-                  bubble();
-                  run("launch " + app.pkg, r -> {}, e -> error(e));
-                });
-            com.google.android.material.button.MaterialButton star =
-                MaterialUi.button(cover, "", () -> {});
-            MaterialUi.tone(star, 0);
-            star.setText(favorites.contains(app.pkg) ? "★" : "☆");
-            star.setTextColor(MaterialUi.color(cover, MaterialUi.ON_SURFACE));
-            star.setTextSize(22);
-            star.setPadding(0, 0, 0, 0);
-            star.setTextColor(MaterialUi.color(cover, androidx.appcompat.R.attr.colorPrimary));
-            star.setContentDescription(
-                (favorites.contains(app.pkg) ? "Quitar favorito " : "Marcar favorito ")
-                    + app.label);
-            row.addView(star, new LinearLayout.LayoutParams(dp(48), -1));
-            star.setOnClickListener(
-                v -> {
-                  if (!favorites.remove(app.pkg)) favorites.add(app.pkg);
-                  getSharedPreferences("panel", 0)
-                      .edit()
-                      .putStringSet("favorites", new java.util.HashSet<>(favorites))
-                      .apply();
-                  render[0].run();
-                });
-          }
-          MaterialUi.normalize(list);
-          if (count == 0) {
-            TextView empty = MaterialUi.text(cover, "", false);
-            empty.setText(
-                onlyFavorites[0]
-                    ? "Marca ☆ en Todas para guardar favoritas."
-                    : "No se encontraron apps.");
-            empty.setTextColor(MaterialUi.color(cover, MaterialUi.ON_SURFACE));
-            list.addView(empty);
-          }
-        };
-    search.addTextChangedListener(
-        new android.text.TextWatcher() {
-          public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
-
-          public void onTextChanged(CharSequence s, int st, int before, int count) {
-            render[0].run();
-          }
-
-          public void afterTextChanged(android.text.Editable e) {}
-        });
-    tabs.addOnButtonCheckedListener(
-        (group, id, checked) -> {
-          if (checked) {
-            onlyFavorites[0] = id == stars.getId();
-            render[0].run();
-          }
-        });
-    button(box, "Volver", () -> menu());
-    render[0].run();
-    show(box, panelWidth(), cover.getResources().getDisplayMetrics().heightPixels - dp(32));
   }
 
   public void onDisplayAdded(int id) {
