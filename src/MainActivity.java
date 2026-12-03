@@ -21,6 +21,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
   boolean active, busy, appsPage, heldApp;
   TextInputEditText searchField;
   ScrollView appScroll;
+  ArrayList<App> installed;
 
   int dp(float n) {
     return Math.round(n * getResources().getDisplayMetrics().density);
@@ -128,7 +129,9 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     try {
       ImageView icon = new ImageView(this);
       icon.setImageDrawable(getPackageManager().getApplicationIcon(pkg));
-      item.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+      LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(36), dp(36));
+      iconLp.bottomMargin = dp(4);
+      item.addView(icon, iconLp);
     } catch (Exception ignored) {
     }
     TextView name = text(label, 12, -1);
@@ -154,9 +157,11 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
           markFavorite(tile, pkg, label);
           tile.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
           notice(added ? label + " añadida a favoritas" : label + " quitada de favoritas");
+          AppsWidget.refreshAll(this);
+          if (installed != null) h.post(() -> fill(installed, String.valueOf(searchField.getText())));
           return true;
         });
-    cell(row, tile, 56);
+    cell(row, tile, 84);
   }
 
   void notice(String message) {
@@ -213,7 +218,12 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
     base();
     LinearLayout top = new LinearLayout(this);
     page.addView(top);
-    cell(top, button("← Música", () -> run("home")), 48);
+    MaterialButton music = button("Música", () -> run("home"));
+    MaterialUi.tone(music, 1);
+    music.setIconResource(R.drawable.ic_back);
+    music.setIconSize(dp(18));
+    music.setContentDescription("Volver a la pantalla de música");
+    cell(top, music, 48);
     TextView title = text("Aplicaciones", 17, -1);
     title.setGravity(Gravity.CENTER);
     cell(top, title, 48);
@@ -261,25 +271,52 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
 
           public void afterTextChanged(Editable e) {}
         });
+    installed = apps;
     fill(apps, "");
   }
 
   void fill(ArrayList<App> apps, String query) {
     Set<String> favorites =
         getSharedPreferences("panel", 0).getStringSet("favorites", Collections.emptySet());
-    ArrayList<App> ordered = new ArrayList<>(apps);
-    ordered.sort(
-        (a, b) -> {
-          int favorite = Boolean.compare(favorites.contains(b.pkg), favorites.contains(a.pkg));
-          return favorite != 0
-              ? favorite
-              : java.text.Collator.getInstance().compare(a.label, b.label);
-        });
+    String term = query.trim().toLowerCase(Locale.ROOT);
+    ArrayList<App> starred = new ArrayList<>(), rest = new ArrayList<>();
+    for (App a : apps) {
+      if (!term.isEmpty() && !a.label.toLowerCase(Locale.ROOT).contains(term)) continue;
+      // While searching, show one flat list; otherwise favorites get their own section.
+      if (term.isEmpty() && favorites.contains(a.pkg)) starred.add(a);
+      else rest.add(a);
+    }
     grid.removeAllViews();
+    if (!starred.isEmpty()) {
+      section("Favoritas");
+      rows(starred);
+      section("Todas");
+    }
+    rows(rest);
+    if (starred.isEmpty() && rest.isEmpty()) {
+      TextView empty = text("Sin coincidencias para «" + query.trim() + "»", 14, 0);
+      empty.setGravity(Gravity.CENTER);
+      empty.setPadding(0, dp(24), 0, dp(24));
+      grid.addView(empty, new LinearLayout.LayoutParams(-1, -2));
+    }
+    if (term.isEmpty() && starred.isEmpty()) {
+      TextView hint = text("Mantén pulsada una app para marcarla como favorita", 12, 0);
+      hint.setGravity(Gravity.CENTER);
+      hint.setPadding(0, dp(12), 0, 0);
+      grid.addView(hint, new LinearLayout.LayoutParams(-1, -2));
+    }
+  }
+
+  void section(String title) {
+    TextView t = text(title, 12, 0);
+    t.setPadding(dp(8), dp(12), 0, dp(4));
+    grid.addView(t);
+  }
+
+  void rows(ArrayList<App> list) {
     LinearLayout row = null;
     int i = 0;
-    for (App a : ordered) {
-      if (!a.label.toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT))) continue;
+    for (App a : list) {
       if (i % 3 == 0) {
         row = new LinearLayout(this);
         grid.addView(row);
@@ -287,12 +324,10 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
       appCell(row, a.pkg, a.label);
       i++;
     }
-    if (i == 0) grid.addView(text("Sin coincidencias", 14, -1));
-    else
-      while (i % 3 != 0) {
-        cell(row, new View(this), 52);
-        i++;
-      }
+    while (row != null && i % 3 != 0) {
+      cell(row, new View(this), 84);
+      i++;
+    }
   }
 
   // Return to the cover home task instead of finishing into an inner-screen task.

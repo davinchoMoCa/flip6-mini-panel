@@ -18,7 +18,26 @@
       </intent-filter>
       <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility" />
     </service>
-    <receiver android:name=".CoverWidget" android:label="Mini Panel" android:exported="false">
+    <service android:name=".MediaListener" android:exported="true" android:label="Mini Panel · Ahora suena" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+      <intent-filter>
+        <action android:name="android.service.notification.NotificationListenerService" />
+      </intent-filter>
+    </service>
+    <receiver android:name=".AppsWidget" android:label="Mini Panel · Apps" android:exported="false">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/apps_widget_info" />
+      <meta-data android:name="com.samsung.android.appwidget.provider" android:resource="@xml/cover_widget_samsung" />
+    </receiver>
+    <receiver android:name=".ShortcutsWidget" android:label="Mini Panel · Atajos" android:exported="false">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/shortcuts_widget_info" />
+      <meta-data android:name="com.samsung.android.appwidget.provider" android:resource="@xml/cover_widget_samsung" />
+    </receiver>
+    <receiver android:name=".CoverWidget" android:label="Mini Panel · Música" android:exported="false">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
       </intent-filter>

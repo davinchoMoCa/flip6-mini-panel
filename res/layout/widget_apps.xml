@@ -1,0 +1,4 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@drawable/widget_bg" android:paddingTop="12dp" android:paddingStart="8dp" android:paddingEnd="8dp">
+  <GridView android:id="@+id/apps_grid" android:layout_width="match_parent" android:layout_height="match_parent" android:numColumns="4" android:verticalSpacing="2dp" android:horizontalSpacing="2dp" android:stretchMode="columnWidth" android:scrollbars="none" android:clipToPadding="false" android:paddingBottom="12dp" />
+  <TextView android:id="@+id/apps_empty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:text="Cargando apps…" android:textColor="#C2C9BE" android:textSize="14sp" />
+</LinearLayout>

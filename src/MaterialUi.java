@@ -99,6 +99,7 @@ final class MaterialUi {
 
   static void normalize(View view) {
     if (view instanceof TextView
+        && !"keep".equals(view.getTag())
         && !(view instanceof MaterialButton)
         && !(view instanceof android.widget.EditText)) {
       TextView t = (TextView) view;

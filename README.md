@@ -54,7 +54,22 @@ Optional distribution signing uses the environment variables `MINIPANEL_KEYSTORE
 
 ## Architecture and permissions
 
-### Latest source changes (after v0.5.0)
+### v0.6 — cover-first (December 2026)
+
+Built for a phone whose inner touchscreen does not work: everything happens on the cover.
+
+- **Now playing:** the edge panel and the cover widget show title, artist, artwork and the real play/pause state of the active player. Updates are pushed by Android's media sessions through a notification-listener component (`MediaListener`) that never reads or stores notifications. Transport buttons and the volume slider no longer need root. Tap the song to open its player.
+- **Automatic rescue:** while the phone is closed, an app that opens on the dark inner screen (an alarm, a link, a share sheet target) is moved to the cover and a short notice says so. Only a window event on display 0 triggers the root check; it can be turned off in **Ajustes**.
+- **One job per page:** the edge panel is a full-cover sheet with three swipeable pages and bottom tabs — **Música** (large artwork, big transport buttons, volume), **Apps** (a 4-column drawer like the phone's, favorites first, long-press to toggle) and **Más** (Abiertas, Cerrar apps, Brillo y USB, Buscar app, Atrás, Inicio). It reopens on the last page used.
+- **Carousel cards:** three widgets for Samsung's cover carousel, added like Spotify's or Good Lock's — **Mini Panel · Música**, **Mini Panel · Apps** (4-column drawer, favorites marked ★ first; icons are loaded by the host from each app, no bitmaps) and **Mini Panel · Atajos** (Panel, Abiertas, Cerrar apps, Brillo y USB, Traer de interna, Buscar app). The card editor can be opened on the cover with `adb shell am start --display 1 -n com.samsung.android.app.aodservice/com.samsung.android.app.subui.settings.multiwidget.SubLauncherMultiWidgetSettingsActivity`.
+- **Unblock:** when Samsung refuses a cover launch ("open the phone to continue") from the carousel, Good Lock or a notification, a single long-running root process that follows ActivityTaskManager's log starts the same intent (action, categories, data, component) on the cover. Extras are not logged, so a target that relies only on extras opens at the app's own start screen. Same switch as rescue.
+- **Escribir:** for apps whose field never brings up the keyboard on the cover (Apple Music sign-in, for example), type in Mini Panel's box and it is entered into the focused field with `input text` (ASCII only). Done ("Realiz.") pastes; "Pegar + Enter" also submits.
+- **Ajustes rápidos:** cover brightness, USB mode (files/MTP or charge only) and the rescue switch.
+- **Apps:** larger icons, a separate Favoritas section, open-app list with icons and no duplicates.
+- Grant song info once from the panel (tap "Ver qué suena", uses root) or with `adb shell cmd notification allow_listener local.flip6.minipanel/local.flip6.minipanel.MediaListener`.
+- Android 15 blocks the accessibility service of an APK installed over adb until restricted settings are allowed: `adb shell appops set local.flip6.minipanel ACCESS_RESTRICTED_SETTINGS allow`, then reinstall or re-enable the service.
+
+### Source changes after v0.5.0
 
 - **Close apps:** open the edge menu → **Cerrar apps**. Close individual standard app tasks on the cover or inner display, then refresh the list. This removes the task like dismissing it from Recents; it does not force-stop the package or guarantee that background playback stops. Mini Panel and System UI are excluded. Tasks that cannot be handled individually are rejected.
 - **Spotify screen-on:** while the accessibility overlay is enabled, Mini Panel checks Spotify's active media session through the root bridge every 10 seconds and keeps the cover overlay's screen on during playback. Pausing or a failed check releases this flag (an expanded menu retains its existing screen-on behavior). It does not deliberately wake a screen switched off by the user. No global screen-timeout setting is changed. This relies on the Android media-session dump format and needs verification on other firmware.
