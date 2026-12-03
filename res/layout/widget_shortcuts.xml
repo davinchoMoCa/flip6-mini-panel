@@ -1,0 +1,32 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools" tools:ignore="UseAppTint,ContentDescription" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="12dp" android:background="@drawable/widget_bg">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+    <LinearLayout android:id="@+id/sc_open" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="4dp" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_tile" android:contentDescription="Panel">
+      <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/ic_more" android:tint="#E1E4DC" />
+      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:text="Panel" android:textColor="#E1E4DC" android:textSize="14sp" android:singleLine="true" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/sc_tasks" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="4dp" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_tile" android:contentDescription="Abiertas">
+      <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/ic_recents" android:tint="#E1E4DC" />
+      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:text="Abiertas" android:textColor="#E1E4DC" android:textSize="14sp" android:singleLine="true" />
+    </LinearLayout>
+  </LinearLayout>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+    <LinearLayout android:id="@+id/sc_close" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="4dp" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_tile" android:contentDescription="Cerrar apps">
+      <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/ic_close" android:tint="#E1E4DC" />
+      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:text="Cerrar apps" android:textColor="#E1E4DC" android:textSize="14sp" android:singleLine="true" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/sc_controls" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="4dp" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_tile" android:contentDescription="Brillo y USB">
+      <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/ic_tune" android:tint="#E1E4DC" />
+      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:text="Brillo y USB" android:textColor="#E1E4DC" android:textSize="14sp" android:singleLine="true" />
+    </LinearLayout>
+  </LinearLayout>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+    <LinearLayout android:id="@+id/sc_rescue" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="4dp" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_tile" android:contentDescription="Traer de interna">
+      <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/ic_back" android:tint="#E1E4DC" />
+      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:text="Traer de interna" android:textColor="#E1E4DC" android:textSize="14sp" android:singleLine="true" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/sc_search" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_margin="4dp" android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_tile" android:contentDescription="Buscar app">
+      <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/ic_apps" android:tint="#E1E4DC" />
+      <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:text="Buscar app" android:textColor="#E1E4DC" android:textSize="14sp" android:singleLine="true" />
+    </LinearLayout>
+  </LinearLayout>
+</LinearLayout>

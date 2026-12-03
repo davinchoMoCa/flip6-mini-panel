@@ -157,6 +157,7 @@ public class MainActivity extends androidx.appcompat.app.AppCompatActivity {
           markFavorite(tile, pkg, label);
           tile.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
           notice(added ? label + " añadida a favoritas" : label + " quitada de favoritas");
+          AppsWidget.refreshAll(this);
           if (installed != null) h.post(() -> fill(installed, String.valueOf(searchField.getText())));
           return true;
         });

@@ -208,7 +208,34 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
         }
       };
 
+  static PanelService instance;
+
+  /** Entry point for the Atajos carousel card. */
+  void openScreen(String key) {
+    if (cover == null) attach();
+    if (cover == null) return;
+    switch (key) {
+      case "tasks":
+        expanded = true;
+        tasks(false);
+        break;
+      case "close":
+        closeApps();
+        break;
+      case "controls":
+        controls();
+        break;
+      case "rescue":
+        expanded = true;
+        tasks(true);
+        break;
+      default:
+        menu();
+    }
+  }
+
   public void onServiceConnected() {
+    instance = this;
     if (!getSharedPreferences("panel", 0).contains("enabled"))
       getSharedPreferences("panel", 0).edit().putBoolean("enabled", true).apply();
     dm = getSystemService(DisplayManager.class);
@@ -925,6 +952,7 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
                           .apply();
                       v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                       chip(item.label + (added ? " en favoritas" : " fuera de favoritas"));
+                      AppsWidget.refreshAll(PanelService.this);
                       load[0].run();
                       return true;
                     });
@@ -1392,6 +1420,7 @@ public class PanelService extends android.accessibilityservice.AccessibilityServ
   }
 
   public void onDestroy() {
+    if (instance == this) instance = null;
     destroyed = true;
     main.removeCallbacks(playbackWatch);
     playbackExecutor.shutdownNow();
